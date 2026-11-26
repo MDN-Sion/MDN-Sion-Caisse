@@ -24,10 +24,6 @@
   >
 
   <!-- ICÔNE AJOUT À L'ÉCRAN D'ACCUEIL APPLE -->
-  <link
-    rel="apple-touch-icon"
-    href="logo-mdn.png?v=20261102"
-  >
 
   <meta
     name="description"
@@ -826,6 +822,13 @@
     }
 
   </style>
+  <!-- Configuration PWA MDN Sion -->
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="MDN Caisse">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <script src="/js/pwa.js" defer></script>
 </head>
 
 <body>
