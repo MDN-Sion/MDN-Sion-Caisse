@@ -1751,24 +1751,58 @@ function events() {
 }
 async function init() {
   try {
-    const p=new URLSearchParams(location.search);
-    demo=p.get("mode")==="demo"||sessionStorage.getItem("mdn_mode_demo_actif")==="1";
-    if(demo)sessionStorage.setItem("mdn_mode_demo_actif","1");
-    topbar.classList.toggle("demo",demo);
-    demoNote.classList.toggle("show",demo);
-    scenario.classList.toggle("show",demo);
-    document.body.classList.toggle("demo",demo);
-    $("pageTitle").textContent=demo?"Suivi des comptes stands · Démo":"Suivi des comptes stands";
-    $("pageIntro").textContent=demo?"Explore les quatre scénarios D01 à D04 sans mélanger les données avec l'exploitation réelle.":"Consulte les soldes, les statuts et les comptes clôturés pour facturation.";
-    if(!window.MDN_AUTH)throw new Error("Module d'authentification indisponible.");
-    const auth=await avecDelai(window.MDN_AUTH.protegerPage(demo?["utilisateur","responsable","administrateur"]:["responsable","administrateur"]),12000,"La vérification de la connexion prend trop de temps. Recharge la page.");
-    if(!auth)return;
-    const first=String(auth.profil?.prenom||"Utilisateur").trim();
-    currentRole=String(auth.profil?.role||"").trim().toLowerCase();
-    const role=window.MDN_AUTH.libelleRole?window.MDN_AUTH.libelleRole(auth.profil?.role):String(auth.profil?.role||"");
-    identity.textContent=`${first} · ${role}`;
-    client=window.MDN_SUPABASE;
-    if(!client)throw new Error("Client Supabase indisponible.");
+    if (!window.MDN_AUTH) {
+      throw new Error("Module d'authentification indisponible.");
+    }
+
+    const auth = await avecDelai(
+      window.MDN_AUTH.protegerPage(["utilisateur", "responsable", "administrateur"]),
+      12000,
+      "La vérification de la connexion prend trop de temps. Recharge la page."
+    );
+
+    if (!auth) return;
+
+    const etat = auth.etatSessionDemo;
+
+    if (etat?.authentifie !== true || typeof etat.mode_demo !== "boolean") {
+      throw new Error("Impossible de confirmer le mode de la session auprès du serveur.");
+    }
+
+    demo = etat.mode_demo;
+    currentRole = String(auth.profil?.role || "").trim().toLowerCase();
+
+    if (!demo && !["responsable", "administrateur"].includes(currentRole)) {
+      window.location.replace("accueil.html");
+      return;
+    }
+
+    if (demo) {
+      sessionStorage.setItem("mdn_mode_demo_actif", "1");
+    } else {
+      sessionStorage.removeItem("mdn_mode_demo_actif");
+    }
+
+    const url = new URL(window.location.href);
+    if (demo) {
+      url.searchParams.set("mode", "demo");
+    } else {
+      url.searchParams.delete("mode");
+    }
+    window.history.replaceState(window.history.state, "", url.href);
+
+    topbar.classList.toggle("demo", demo);
+    demoNote.classList.toggle("show", demo);
+    scenario.classList.toggle("show", demo);
+    document.body.classList.toggle("demo", demo);
+    $("pageTitle").textContent = demo ? "Suivi des comptes stands · Démo" : "Suivi des comptes stands";
+    $("pageIntro").textContent = demo ? "Explore les quatre scénarios D01 à D04 sans mélanger les données avec l'exploitation réelle." : "Consulte les soldes, les statuts et les comptes clôturés pour facturation.";
+
+    const first = String(auth.profil?.prenom || "Utilisateur").trim();
+    const role = window.MDN_AUTH.libelleRole ? window.MDN_AUTH.libelleRole(auth.profil?.role) : String(auth.profil?.role || "");
+    identity.textContent = `${first} · ${role}`;
+    client = window.MDN_SUPABASE;
+    if (!client) throw new Error("Client Supabase indisponible.");
     events();
     await loadRows();
     window.MDN_AUTH.surveillerSession( {
