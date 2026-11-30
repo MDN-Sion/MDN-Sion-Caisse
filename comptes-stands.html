@@ -237,7 +237,7 @@ main {
   border-radius:16px;
   padding:12px;
   display:grid;
-  grid-template-columns:minmax(220px,1fr) repeat(2,minmax(150px,220px));
+  grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr));
   gap:10px;
   margin-bottom:16px;
   box-shadow:var(--ombre)
@@ -332,6 +332,16 @@ main {
   font-size:12px;
   font-weight:900;
   white-space:nowrap
+}
+ .partner-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+.s-partner-neutral {
+  background: #edf0f4;
+  color: #475467;
 }
 .s-ouvert {
   background:#e8eefc;
@@ -855,6 +865,18 @@ main{min-height:0;overflow:auto;padding:14px 18px 16px}
 <option value="direct">Règlement direct</option>
 <option value="facture">Facturation</option>
 </select>
+<select id="partnerFilter" aria-label="Statut du partenaire">
+  <option value="all">Tous les partenaires</option>
+  <option value="active">Partenaires actifs</option>
+  <option value="inactive">Partenaires inactifs</option>
+  <option value="unknown">Statut non renseigné</option>
+</select>
+<select id="dishFilter" aria-label="Utilisation de la vaisselle MDN">
+  <option value="all">Toute utilisation de vaisselle</option>
+  <option value="yes">Avec vaisselle MDN</option>
+  <option value="no">Sans vaisselle MDN</option>
+  <option value="unknown">Utilisation non renseignée</option>
+</select>
 </section>
 <section class="panel">
 <div class="panel-head">
@@ -1171,7 +1193,7 @@ function situationClass(r){
     console.warn("Compte Démo non détaillé",s.numero_stand,e)
   }
   return {
-    id:s.id,numero:s.numero_stand||"—",nom:s.nom||s.raison_sociale||"Stand Démo",raison:s.raison_sociale||"",type:s.type_partenaire||"—",mode,statut,solde,totalFacture,totalPaye,credit,dateCloture,dateClotureFacturation,montantFige,raw:s
+    id:s.id,numero:s.numero_stand||"—",nom:s.nom||s.raison_sociale||"Stand Démo",raison:s.raison_sociale||"",type:s.type_partenaire||"—",mode,statut,solde,totalFacture,totalPaye,credit,dateCloture,dateClotureFacturation,montantFige,partenaireActif:s.actif ?? null,utiliseVaisselle:s.utilise_vaisselle ?? null,raw:s
   }
   ;
 }
@@ -1190,7 +1212,7 @@ async function loadRows() {
     const error=response?.error;
     if(error)throw error;
     if(!data?.edition?.id)throw new Error("Aucune édition Démo active.");
-    const stands=(data.stands||[]).filter(s=>s.actif!==false);
+    const stands = data.stands || [];
     rows=await Promise.all(stands.map(normalizeDemo));
     edition.textContent=`MDN Sion ${data.edition.annee||""} · Démo`;
   }
@@ -1203,7 +1225,26 @@ async function loadRows() {
     }
     ),12000,"Le chargement des comptes stands prend trop de temps.");
     if(error)throw error;
-    rows=(data||[]).map(normalizeReal);
+    const {data: gestion, error: erreurGestion} = await avecDelai(
+      client.rpc("charger_gestion_stands"),
+      12000,
+      "Le chargement des fiches partenaires prend trop de temps."
+    );
+    if (erreurGestion) throw erreurGestion;
+    if (!Array.isArray(gestion?.partenaires)) {
+      throw new Error("Liste des partenaires indisponible.");
+    }
+    const partenaires = new Map(
+      gestion.partenaires.map(p => [p.participation_id, p])
+    );
+    rows = (data || []).map(r => {
+      const fiche = partenaires.get(r.participation_id);
+      return {
+        ...normalizeReal(r),
+        partenaireActif: fiche?.actif ?? r.actif ?? null,
+        utiliseVaisselle: fiche?.utilise_vaisselle ?? r.utilise_vaisselle ?? null
+      };
+    });
     edition.textContent="MDN Sion";
   }
   render();
@@ -1212,7 +1253,13 @@ function filtered() {
   const q=search.value.trim().toLocaleLowerCase("fr");
   return rows.filter(r=> {
     const hay=`${r.numero} ${r.nom} ${r.raison} ${r.type}`.toLocaleLowerCase("fr");
-    return (!q||hay.includes(q))&&(statusFilter.value==="all"||r.statut===statusFilter.value)&&(paymentFilter.value==="all"||r.mode===paymentFilter.value);
+    const partenaire = r.partenaireActif === true ? "active" : r.partenaireActif === false ? "inactive" : "unknown";
+    const vaisselle = r.utiliseVaisselle === true ? "yes" : r.utiliseVaisselle === false ? "no" : "unknown";
+    return (!q || hay.includes(q))
+      && (statusFilter.value === "all" || r.statut === statusFilter.value)
+      && (paymentFilter.value === "all" || r.mode === paymentFilter.value)
+      && ($("partnerFilter").value === "all" || $("partnerFilter").value === partenaire)
+      && ($("dishFilter").value === "all" || $("dishFilter").value === vaisselle);
   }
   );
 }
@@ -1258,6 +1305,10 @@ function render() {
 <div class="stand-cell">
 <div class="stand-title">${esc(r.numero)} · ${esc(r.nom)}</div>
 <div class="stand-sub">${esc(r.type)}${r.raison&&r.raison!==r.nom?` · ${esc(r.raison)}`:""}</div>
+<div class="partner-badges">
+  <span class="badge-status ${r.partenaireActif === true ? "s-solde" : "s-partner-neutral"}">${r.partenaireActif === true ? "Partenaire actif" : r.partenaireActif === false ? "Partenaire inactif" : "Statut non renseigné"}</span>
+  <span class="badge-status s-partner-neutral">${r.utiliseVaisselle === true ? "Vaisselle MDN : oui" : r.utiliseVaisselle === false ? "Vaisselle MDN : non" : "Vaisselle MDN : non renseignée"}</span>
+</div>
 </div>
 <div>
 <div class="cell-label">Statut du compte</div>
@@ -1704,6 +1755,8 @@ function events() {
   search.addEventListener("input",render);
   statusFilter.addEventListener("change",render);
   paymentFilter.addEventListener("change",render);
+  $("partnerFilter").addEventListener("change", render);
+  $("dishFilter").addEventListener("change", render);
   $("refresh").onclick=async()=> {
     try {
       await loadRows();
