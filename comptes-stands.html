@@ -867,15 +867,17 @@ main{min-height:0;overflow:auto;padding:14px 18px 16px}
 </select>
 <select id="partnerFilter" aria-label="Statut du partenaire">
   <option value="all">Tous les partenaires</option>
-  <option value="active">Partenaires actifs</option>
+  <option value="active" selected>Partenaires actifs</option>
   <option value="inactive">Partenaires inactifs</option>
   <option value="unknown">Statut non renseigné</option>
 </select>
-<select id="dishFilter" aria-label="Utilisation de la vaisselle MDN">
-  <option value="all">Toute utilisation de vaisselle</option>
-  <option value="yes">Avec vaisselle MDN</option>
-  <option value="no">Sans vaisselle MDN</option>
-  <option value="unknown">Utilisation non renseignée</option>
+<select id="typeFilter" aria-label="Type de stand">
+  <option value="all">Tous les types de stand</option>
+  <option value="Associatif">Associatif</option>
+  <option value="Métier de la bouche">Métier de la bouche</option>
+  <option value="Restaurateur">Restaurateur</option>
+  <option value="Artisan">Artisan</option>
+  <option value="Comité">Comité</option>
 </select>
 </section>
 <section class="panel">
@@ -1249,17 +1251,27 @@ async function loadRows() {
   }
   render();
 }
+function comparerNumerosStands(a, b) {
+  const numeroA = String(a.numero ?? "").trim();
+  const numeroB = String(b.numero ?? "").trim();
+  const videA = !numeroA || numeroA === "—";
+  const videB = !numeroB || numeroB === "—";
+  if (videA !== videB) {
+    return videA ? 1 : -1;
+  }
+  return numeroA.localeCompare(numeroB, "fr", { numeric: true, sensitivity: "base" })
+    || String(a.nom ?? "").localeCompare(String(b.nom ?? ""), "fr", { sensitivity: "base" });
+}
 function filtered() {
   const q=search.value.trim().toLocaleLowerCase("fr");
   return rows.filter(r=> {
     const hay=`${r.numero} ${r.nom} ${r.raison} ${r.type}`.toLocaleLowerCase("fr");
     const partenaire = r.partenaireActif === true ? "active" : r.partenaireActif === false ? "inactive" : "unknown";
-    const vaisselle = r.utiliseVaisselle === true ? "yes" : r.utiliseVaisselle === false ? "no" : "unknown";
     return (!q || hay.includes(q))
       && (statusFilter.value === "all" || r.statut === statusFilter.value)
       && (paymentFilter.value === "all" || r.mode === paymentFilter.value)
       && ($("partnerFilter").value === "all" || $("partnerFilter").value === partenaire)
-      && ($("dishFilter").value === "all" || $("dishFilter").value === vaisselle);
+      && ($("typeFilter").value === "all" || r.type === $("typeFilter").value);
   }
   );
 }
@@ -1292,7 +1304,7 @@ function actionHtml(r) {
 }
 function render() {
   renderStats();
-  const list=filtered();
+  const list = filtered().sort(comparerNumerosStands);
   $("visibleCount").textContent=`${list.length} compte${list.length>1?"s":""}`;
   if(!list.length) {
     accounts.innerHTML=`<div class="empty">
@@ -1756,7 +1768,7 @@ function events() {
   statusFilter.addEventListener("change",render);
   paymentFilter.addEventListener("change",render);
   $("partnerFilter").addEventListener("change", render);
-  $("dishFilter").addEventListener("change", render);
+  $("typeFilter").addEventListener("change", render);
   $("refresh").onclick=async()=> {
     try {
       await loadRows();
