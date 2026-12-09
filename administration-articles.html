@@ -1353,12 +1353,111 @@
       button.disabled = !article.actif || !article.gestion_stock || article.stock_actuel == null || !["responsable", "administrateur"].includes(role);
       button.addEventListener("click", () => select(article));
       td.append(button);
+      const historyButton = document.createElement("button");
+      historyButton.type = "button";
+      historyButton.textContent = "Historique";
+      historyButton.style.marginTop = "4px";
+      historyButton.addEventListener("click", () => showHistory(article));
+      td.append(historyButton);
       tr.append(td);
       rows.append(tr);
     }
   }
+  let historyVersion = 0;
+  const history = document.createElement("section");
+  history.hidden = true;
+  history.style.cssText = "padding:12px 0;overflow-wrap:anywhere";
+  form.before(history);
+  function hideHistory() {
+    historyVersion++;
+    history.hidden = true;
+  }
+  async function showHistory(article) {
+    if (busy) return;
+    const version = ++historyVersion;
+    form.hidden = true;
+    selected = null;
+    history.hidden = false;
+    history.textContent = "Chargement de l’historique…";
+    history.scrollIntoView({block:"nearest"});
+    try {
+      const {data,error} = await window.MDN_SUPABASE.rpc("historique_stock_article_historique", {p_article_id:article.article_id});
+      if (version !== historyVersion) return;
+      if (error) throw error;
+      history.replaceChildren();
+      const heading = document.createElement("h3");
+      heading.textContent = "Historique · " + article.article_nom;
+      history.append(heading);
+      const close = document.createElement("button");
+      close.type = "button";
+      close.textContent = "Fermer l’historique";
+      close.onclick = hideHistory;
+      history.append(close);
+      const add = (parent,tag,text) => {
+        const el = document.createElement(tag);
+        el.textContent = text;
+        parent.append(el);
+        return el;
+      };
+      add(history,"p","Stock actuel : " + (data.stock_actuel ?? "Non initialisé"));
+      if (data.initial) add(history,"p","Stock initial Démo : " + data.initial.quantite);
+      const labels = {vente:"Vente",retour_vente:"Retour de vente",remboursement:"Remboursement",inventaire_initial:"Stock initial",inventaire_final:"Inventaire final",ajustement:"Ajustement",reapprovisionnement:"Réapprovisionnement",article_offert:"Article offert",casse:"Casse",perte:"Perte",utilise_organisation:"Utilisation par le comité"};
+      const movements = data.mouvements || [];
+      if (!movements.length) add(history,"p","Aucun mouvement enregistré.");
+      let balance = data.stock_actuel == null ? null : Number(data.stock_actuel);
+      const dates = movements.map(m => m.created_at || m.date_mouvement);
+      const ordered = dates.every(Boolean) && new Set(dates).size === dates.length;
+      for (const [index,m] of movements.entries()) {
+        const card = document.createElement("div");
+        card.style.cssText = "border-top:1px solid #ddd;padding:12px 0";
+        history.append(card);
+        const q = Number(m.quantite);
+        add(card,"strong",(labels[m.type_mouvement] || m.type_mouvement) + " · " + (q>0?"+":"") + q);
+        const date = dates[index];
+        add(card,"div",(date ? new Date(date).toLocaleString("fr-CH",{timeZone:"Europe/Zurich"}) : "Date non disponible") + " · " + m.utilisateur);
+        if (ordered && balance !== null) {
+          add(card,"div","Stock reconstitué : " + (balance-q) + " → " + balance);
+          balance -= q;
+        }
+        if (m.motif) add(card,"div",m.motif);
+        if (m.commentaire) add(card,"div",m.commentaire);
+        if (m.corrige) add(card,"div","Mouvement annulé par contre-écriture");
+        if (index===0 && ordered && data.peut_corriger && m.manuel && !m.corrige && !String(m.motif||"").startsWith("Correction mouvement ")) {
+          const correction = add(card,"button","Annuler ce mouvement");
+          correction.type = "button";
+          correction.onclick = () => {
+            correction.disabled = true;
+            const confirmation = add(card,"div","Confirmer la contre-écriture de " + (-q) + " unité(s) ?");
+            const yes = add(confirmation,"button","Confirmer");
+            const no = add(confirmation,"button","Retour");
+            yes.type = no.type = "button";
+            no.onclick = () => { confirmation.remove(); correction.disabled = false; };
+            yes.onclick = async () => {
+              if (busy) return;
+              busy = true;
+              yes.disabled = no.disabled = true;
+              try {
+                const {data:result,error:err} = await window.MDN_SUPABASE.rpc("corriger_stock_article_historique",{p_article_id:article.article_id,p_mouvement_id:m.id,p_stock_attendu:data.stock_actuel});
+                if (err) throw err;
+                if (!result?.ok) throw new Error("Correction non confirmée.");
+                busy = false;
+                await load();
+                await showHistory(article);
+              } catch (err) {
+                add(confirmation,"p",err.message || "Correction impossible.");
+                yes.disabled = no.disabled = false;
+              } finally { busy = false; }
+            };
+          };
+        }
+      }
+    } catch (err) {
+      if (version === historyVersion) history.textContent = err.message || "Historique indisponible.";
+    }
+  }
   async function load() {
     if (busy) return;
+    hideHistory();
     context = null;
     render();
     message("Chargement des stocks…");
@@ -1377,6 +1476,7 @@
   }
   function select(article) {
     if (busy) return;
+    hideHistory();
     selected = article;
     pending = null;
     form.reset();
