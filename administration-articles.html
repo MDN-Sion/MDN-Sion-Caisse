@@ -1081,6 +1081,22 @@
     }
 
   </style>
+<style>
+#mdnStockPanel { padding:16px; background:white; color:#222; border:1px solid #ddd; border-radius:14px; overflow:auto; min-height:0; }
+#mdnStockPanel[hidden], #mdnStockForm[hidden], #mdnStockDialog[hidden] { display:none !important; }
+#mdnStockPanel button, #mdnStockTabs button, #mdnStockOpen { padding:10px 14px; border:1px solid #ccc; border-radius:8px; background:white; color:#222; cursor:pointer; font:inherit; }
+#mdnStockPanel button:disabled { opacity:.5; cursor:default; }
+#mdnStockPanel input, #mdnStockPanel select { width:100%; box-sizing:border-box; padding:10px; font-size:16px; border:1px solid #bbb; border-radius:8px; }
+#mdnStockPanel label { display:block; margin:10px 0; }
+#mdnStockPanel table { width:100%; border-collapse:collapse; }
+#mdnStockPanel th, #mdnStockPanel td { padding:9px; text-align:left; border-bottom:1px solid #ddd; }
+#mdnStockPanel .stock-table-wrap { overflow:auto; }
+#mdnStockTabs { display:flex; gap:8px; flex-wrap:wrap; margin-bottom:10px; }
+#mdnStockTabs button[aria-pressed=true], #mdnStockPanel button[type=submit] { background:#8b0000; color:white; }
+#mdnStockDialog { width:min(94vw,900px); max-height:90dvh; padding:0; border:0; border-radius:14px; overflow:auto; }
+#mdnStockDialog::backdrop { background:#0008; }
+#mdnStockMessage { white-space:pre-wrap; overflow-wrap:anywhere; }
+</style>
 </head>
 
 <body>
@@ -1117,6 +1133,7 @@
         <p>Gestion des articles et des tarifs de l’édition active.</p>
       </div>
 
+      <button id="mdnStockOpen" type="button">Gérer les stocks</button>
       <button id="boutonNouvelArticle" class="bouton-principal" type="button">
         + Nouvel article
       </button>
@@ -1275,6 +1292,166 @@
     </section>
   </div>
 
+<dialog id="mdnStockDialog"><button type="button" id="mdnStockClose" style="margin:10px">Fermer</button><section id="mdnStockPanel" hidden>
+  <h2>Stocks des articles de vente</h2>
+  <p id="mdnStockContext"></p>
+  <button type="button" id="mdnStockRefresh">Actualiser</button>
+  <label>Bénéficiaire<select id="mdnStockFilter"><option value="">Tous</option><option value="mdn">MDN</option><option value="fondation">Fondation</option></select></label>
+  <p id="mdnStockMessage" role="status" aria-live="polite"></p>
+  <div class="stock-table-wrap"><table><thead><tr><th>Article</th><th>Stock</th><th>Seuil</th><th>Action</th></tr></thead><tbody id="mdnStockRows"></tbody></table></div>
+  <form id="mdnStockForm" hidden>
+    <h3 id="mdnStockSelected"></h3>
+    <label>Type de mouvement<select id="mdnStockType">
+      <option value="inventaire_initial">Stock initial</option>
+      <option value="reapprovisionnement">Réapprovisionnement</option>
+      <option value="article_offert">Article offert</option>
+      <option value="casse">Casse</option><option value="perte">Perte</option>
+      <option value="utilise_organisation">Utilisation par le comité</option>
+      <option value="ajustement">Ajustement signé (+ ou −)</option>
+      <option value="inventaire_physique">Inventaire physique</option>
+      <option value="inventaire_final">Inventaire final</option>
+    </select></label>
+    <label><span id="mdnStockQtyLabel">Quantité</span><input id="mdnStockQty" type="number" step="1" required></label>
+    <label>Motif<input id="mdnStockReason" required maxlength="250"></label>
+    <label>Commentaire<input id="mdnStockComment" maxlength="1000"></label>
+    <p id="mdnStockPreview"></p>
+    <button type="submit">Enregistrer le mouvement</button>
+    <button type="button" id="mdnStockCancel">Annuler</button>
+  </form>
+</section></dialog>
+<script>
+(() => {
+  "use strict";
+  const $ = id => document.getElementById(id);
+  const panel = $("mdnStockPanel");
+  const form = $("mdnStockForm");
+  let context = null;
+  let selected = null;
+  let pending = null;
+  let busy = false;
+  let role = "";
+  const message = text => { $("mdnStockMessage").textContent = text; };
+  function render() {
+    const rows = $("mdnStockRows");
+    rows.replaceChildren();
+    if (!context) return;
+    for (const article of context.articles) {
+      if ($("mdnStockFilter").value && article.beneficiaire !== $("mdnStockFilter").value) continue;
+      const tr = document.createElement("tr");
+      const stock = !article.gestion_stock ? "Non géré" : article.stock_actuel == null ? "Non initialisé" : String(article.stock_actuel);
+      for (const value of [article.article_nom, stock, article.gestion_stock ? article.seuil_stock : "—"]) {
+        const td = document.createElement("td");
+        td.textContent = String(value ?? "—");
+        tr.append(td);
+      }
+      const td = document.createElement("td");
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = "Gérer";
+      button.disabled = !article.actif || !article.gestion_stock || article.stock_actuel == null || !["responsable", "administrateur"].includes(role);
+      button.addEventListener("click", () => select(article));
+      td.append(button);
+      tr.append(td);
+      rows.append(tr);
+    }
+  }
+  async function load() {
+    if (busy) return;
+    context = null;
+    render();
+    message("Chargement des stocks…");
+    try {
+      const {data,error} = await window.MDN_SUPABASE.rpc("charger_stocks_articles_historiques");
+      if (error) throw error;
+      if (!data || !Array.isArray(data.articles)) throw new Error("Réponse de stock invalide.");
+      context = data;
+      $("mdnStockContext").textContent = data.mode_demo ? "Mode Démo · édition historique" : "Mode Réel · édition active";
+      render();
+      document.dispatchEvent(new CustomEvent("mdn-stock-loaded", {detail:data}));
+      message("Stocks actualisés.");
+    } catch (error) {
+      message(error.message || "Impossible de charger les stocks.");
+    }
+  }
+  function select(article) {
+    if (busy) return;
+    selected = article;
+    pending = null;
+    form.reset();
+    for (const option of $("mdnStockType").options) {
+      option.disabled = (option.value === "inventaire_initial" && (context.mode_demo || Number(article.stock_actuel) !== 0)) || (["inventaire_initial","inventaire_final"].includes(option.value) && role !== "administrateur");
+    }
+    $("mdnStockType").value = "inventaire_physique";
+    $("mdnStockSelected").textContent = article.article_nom + " · Stock actuel : " + article.stock_actuel;
+    form.hidden = false;
+    preview();
+    form.scrollIntoView({block:"nearest"});
+  }
+  function preview() {
+    if (!selected) return;
+    const type = $("mdnStockType").value;
+    const count = type.startsWith("inventaire_");
+    $("mdnStockQtyLabel").textContent = count ? "Quantité réellement comptée" : "Quantité du mouvement";
+    const input = $("mdnStockQty");
+    input.min = type === "ajustement" ? "-2147483648" : count ? "0" : "1";
+    input.max = "2147483647";
+    const q = input.valueAsNumber;
+    const old = Number(selected.stock_actuel);
+    const next = count ? q : old + (["reapprovisionnement","ajustement"].includes(type) ? q : -q);
+    $("mdnStockPreview").textContent = Number.isFinite(next) ? "Stock après opération : " + next + " (écart : " + (next-old) + ")" : "";
+  }
+  form.addEventListener("input", preview);
+  form.addEventListener("submit", async event => {
+    event.preventDefault();
+    if (busy || !selected || !context) return;
+    const args = {p_edition_id:context.edition_id,p_article_id:selected.article_id,p_type_mouvement:$("mdnStockType").value,p_quantite:$("mdnStockQty").valueAsNumber,p_motif:$("mdnStockReason").value.trim(),p_commentaire:$("mdnStockComment").value.trim() || null,p_stock_attendu:Number(selected.stock_actuel)};
+    if (!Number.isInteger(args.p_quantite) || !args.p_motif) return;
+    const signature = JSON.stringify(args);
+    if (!pending || pending.signature !== signature) pending = {signature,key:crypto.randomUUID()};
+    busy = true;
+    const controls = Array.from(form.elements);
+    controls.forEach(control => control.disabled = true);
+    try {
+      const {data,error} = await window.MDN_SUPABASE.rpc("enregistrer_stock_article_historique", {...args,p_idempotency_key:pending.key});
+      if (error) throw error;
+      if (!data || data.ok !== true) throw new Error("Enregistrement non confirmé.");
+      form.hidden = true;
+      selected = null;
+      pending = null;
+      busy = false;
+      await load();
+      message("Mouvement enregistré ou inventaire sans écart. Vérifiez le stock actualisé.");
+    } catch (error) {
+      message(error.message || "Enregistrement non confirmé. Réessayez sans modifier la saisie.");
+    } finally {
+      busy = false;
+      controls.forEach(control => control.disabled = false);
+    }
+  });
+  $("mdnStockCancel").addEventListener("click", () => { form.hidden = true; selected = null; pending = null; });
+  $("mdnStockRefresh").addEventListener("click", () => { if (!busy) { form.hidden = true; selected = null; load(); } });
+  $("mdnStockFilter").addEventListener("change", render);
+  document.addEventListener("mdn-stock-auth", event => { role = String(event.detail?.profil?.role || "").toLowerCase(); });
+  document.addEventListener("mdn-stock-open", () => { panel.hidden = false; load(); });
+  document.addEventListener("mdn-stock-catalogue", load);
+})();
+</script>
+<script>
+let mdnStockCache = new Map();
+function mdnStockLabel(id) {
+  const item = mdnStockCache.get(id);
+  return !item ? "Stock à charger" : item.stock_actuel == null ? "Non initialisé" : String(item.stock_actuel) + " en stock";
+}
+document.addEventListener("mdn-stock-loaded", event => {
+  mdnStockCache = new Map(event.detail.articles.map(a => [a.article_id,a]));
+  document.querySelectorAll("[data-mdn-stock-id]").forEach(el => { el.textContent = mdnStockLabel(el.dataset.mdnStockId); });
+});
+document.getElementById("mdnStockOpen").addEventListener("click", () => {
+  document.getElementById("mdnStockDialog").showModal();
+  document.dispatchEvent(new Event("mdn-stock-open"));
+});
+document.getElementById("mdnStockClose").addEventListener("click", () => document.getElementById("mdnStockDialog").close());
+</script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
   <script src="js/config.js"></script>
   <script src="js/supabase.js"></script>
@@ -1495,7 +1672,7 @@
             <div class="cellule col-stock">
               <span class="label-mobile">Stock</span>
               <span class="stock">
-                ${article.gestionStock ? "Géré" : "Non géré"}
+                ${article.gestionStock ? `<span data-mdn-stock-id="${echapperHTML(article.articleId)}">${echapperHTML(mdnStockLabel(article.articleId))}</span>` : "Non géré"}
               </span>
             </div>
 
@@ -1652,6 +1829,7 @@
           .filter(Boolean);
 
         afficherArticles();
+        document.dispatchEvent(new Event("mdn-stock-catalogue"));
       }
 
 
@@ -2261,6 +2439,7 @@
               : "Les administrateurs peuvent ajouter et modifier les articles, tarifs et photos de l’édition active.";
           }
 
+          document.dispatchEvent(new CustomEvent("mdn-stock-auth", {detail:auth}));
           const prenom =
             String(auth.profil.prenom || "").trim();
 
